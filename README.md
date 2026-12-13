@@ -7,7 +7,7 @@ A pure Ruby implementation of VL53L0X distance sensor driver for PicoRuby.
 Add this line to your PicoRuby build configuration (`picoruby/build_config/xtensa-esp.rb`):
 
 ```ruby
-conf.gem github: 'bash0C7/picoruby-vl53l0x', branch: 'main'
+conf.gem github: 'minishibakobo/picoruby-vl53l0x', branch: 'main'
 ```
 
 ## Dependencies
