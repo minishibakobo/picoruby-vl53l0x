@@ -1,19 +1,19 @@
 require "test_helper"
 
 class SteadyI2C < FakeI2C
-  attr_accessor :distance, :sampling
-  attr_reader :first_trigger_at, :first_result_at
+  attr_accessor :distance, :steps
 
   def write(addr, reg, *data, **opts)
-    @first_trigger_at ||= Machine.uptime_us if reg == 0x00 && @sampling
+    @steps << :trigger if @steps && reg == 0x00
     super
   end
 
   def read(addr, length, reg = nil, **opts)
     super
-    @first_result_at ||= Machine.uptime_us if reg == 0x1E
     return "\xEE".b if reg == 0xC0
-    reg == 0x1E ? [@distance >> 8, @distance & 0xFF].pack("C*") : "\x00".b * length
+    return "\x00".b * length unless reg == 0x1E
+    @steps << :read if @steps
+    [@distance >> 8, @distance & 0xFF].pack("C*")
   end
 end
 
@@ -47,10 +47,14 @@ class VL53L0XSamplerTest < Picotest::Test
   end
 
   def test_waits_the_interval_between_trigger_and_read
-    @i2c.sampling = true
+    steps = @i2c.steps = []
+    @vl.define_singleton_method(:sleep_ms) do |ms|
+      steps << ms
+      Kernel.sleep_ms(ms)
+    end
     @vl.start_sampling(interval_ms: 50)
-    assert_true(wait_for { @i2c.first_result_at })
-    assert_true(@i2c.first_result_at - @i2c.first_trigger_at >= 45_000)
+    assert_true(wait_for { steps.size >= 3 })
+    assert_equal [:trigger, 50, :read], steps[0, 3]
   end
 
   def test_start_sampling_twice_returns_the_same_task
