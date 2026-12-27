@@ -7,7 +7,7 @@ class VL53L0X
   # Default timing budget for single-shot measurement (ms)
   TIMING_BUDGET_DEFAULT = 33
 
-  # Default tick / start_sampling interval. Single source of truth.
+  # Default tick / start_sampling interval
   DEFAULT_SAMPLER_INTERVAL_MS = 33
 
   # Initialize VL53L0X sensor
@@ -105,7 +105,7 @@ class VL53L0X
 
   # --- Async / sampler API ---
 
-  # Configure the sampling interval for both tick() and start_sampling().
+  # Configure the sampling interval of tick(). start_sampling takes its own.
   # @param interval_ms [Integer] minimum milliseconds between successive samples
   def configure_sampling(interval_ms: DEFAULT_SAMPLER_INTERVAL_MS)
     @sampler_interval_ms = interval_ms
@@ -117,9 +117,8 @@ class VL53L0X
   #   start_measurement -> sleep_ms(TIMING_BUDGET_DEFAULT) -> get_distance
   # The sleep_ms cooperatively yields, allowing other Tasks to run.
   #
-  # Mirrors the proven _run_sampler_loop pattern (one continuous flow per
-  # sample) instead of splitting across method calls. State-machine designs
-  # were tried and proved unreliable in main-Task context on mruby/c.
+  # One sample stays in one call: on mruby/c, instance variables do not
+  # survive a sleep_ms between two calls in the main Task.
   #
   # Interval check (sampler_interval_ms) uses now_ms only when it is > 0.
   # On targets where Machine.uptime_us returns 0 the check is skipped and
@@ -152,14 +151,13 @@ class VL53L0X
     @latest
   end
 
-  # Spawn a background Task that measures at @sampler_interval_ms and updates
+  # Spawn a background Task that measures at interval_ms and updates
   # the cached latest_distance. Idempotent: a second call returns the existing Task.
   #
   # Task body: start_measurement → sleep_ms(interval_ms) → get_distance → Task.pass
   # interval_ms must be >= TIMING_BUDGET_DEFAULT (33ms) to allow measurement completion.
   #
-  # Dual-engine: mruby/c uses compiled script + Task.create; microruby uses Task.new.
-  # Pattern from picoruby-mpu6886 / picoruby-psg.
+  # mruby/c does not pass a block to Task.new, so it gets a compiled script.
   #
   # @param interval_ms [Integer] sampling interval in ms (default 33ms)
   # @return [Task] handle to the running sampler

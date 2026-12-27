@@ -4,10 +4,11 @@ A pure Ruby implementation of VL53L0X distance sensor driver for PicoRuby.
 
 ## Installation
 
-Add this line to your PicoRuby build configuration (`picoruby/build_config/xtensa-esp.rb`):
+In the build config of your R2P2-ESP32 checkout (`components/picoruby-esp32/build_config/`), pinned to a
+commit of this repository:
 
 ```ruby
-conf.gem github: 'minishibakobo/picoruby-vl53l0x', branch: 'main'
+conf.gem github: 'minishibakobo/picoruby-vl53l0x', checksum_hash: '<commit of minishibakobo/picoruby-vl53l0x>'
 ```
 
 ## Dependencies
@@ -16,7 +17,7 @@ conf.gem github: 'minishibakobo/picoruby-vl53l0x', branch: 'main'
 
 ## Quick Start
 
-The original blocking API. `read_distance` triggers a measurement, waits for
+`read_distance` triggers a measurement, waits for
 completion, and returns the distance.
 
 ```ruby
@@ -124,7 +125,8 @@ vl53l0x.latest_distance   # last distance (mm), or nil
 ```
 
 Notes:
-- Works on both mruby/c (R2P2-ESP32) and microruby — the gem detects via `RUBY_ENGINE`.
+- `start_sampling` picks the way to start a Task from `RUBY_ENGINE`, for mruby and for mruby/c. The tests cover mruby.
+- The interval is the one given to `start_sampling`; `configure_sampling` does not change it.
 - Mixing the background sampler with synchronous `read_distance` calls is
   undefined; pick one strategy per application.
 
@@ -150,7 +152,7 @@ vl53l0x = VL53L0X.new(i2c, 0x29, 40)   # custom address and blocking wait time
 | `start_measurement` | Trigger a single-shot measurement (Boolean) |
 | `ready_to_get_distance?` | Poll status register 0x13 (Boolean; see caveat above) |
 | `get_distance` | Read latest result + clear interrupt (Integer mm or `-1`) |
-| `configure_sampling(interval_ms:)` | Set interval for `tick` / `start_sampling` (default: 33ms) |
+| `configure_sampling(interval_ms:)` | Set interval for `tick` (default: 33ms) |
 | `tick(now_ms = nil)` | Cooperative tick; one call = one sample (~33ms cooperative wait); returns `true` on fresh sample |
 | `fresh?` | `true` once at least one sample has been cached |
 | `latest_distance` | Last cached distance (mm), or `nil` if never sampled |
@@ -177,9 +179,7 @@ see: https://www.switch-science.com/products/5219
 
 - Sensor is not properly initialized (chip ID mismatch)
 - I2C communication fails
-- Distance is out of measurable range (≥8190mm)
-- Target is too close (<30mm)
-- Target is highly reflective or transparent
+- The sensor reports 8190mm or more, which means out of range
 
 `latest_distance` returns `nil` before the first sample has been taken.
 
@@ -201,20 +201,15 @@ SDA     -> GPIO 25
 SCL     -> GPIO 21
 ```
 
-## Testing
+## Development
 
-Host-side tests run under CRuby with `test-unit` and a `FakeI2C` double:
+The repository is a project of [`pico`](https://github.com/minishibakobo/picoruby-selfhost), which needs
+the PicoRuby in `pico.yml`. The tests run on its VM, with a fake I2C bus, and include the background
+Task sampler. They do not check a real sensor, nor mruby/c.
 
-```sh
-bundle install
-bundle exec rake test
+```console
+picorake test   # or rake test
 ```
-
-Tests cover initialization, blocking `read_distance`, the non-blocking
-primitives (`start_measurement`, `ready_to_get_distance?`, `get_distance`),
-and the cooperative `tick` sampler (interval gating, `configure_sampling`,
-femtoruby `now_ms == 0` skip). The background-Task sampler is verified
-on hardware (no `Task` under CRuby).
 
 ## License
 

@@ -22,14 +22,14 @@ class VL53L0X
 
   def initialize: (I2C i2c_instance, ?Integer address, ?Integer read_wait_ms) -> void
 
-  # Public blocking API (frozen — must not break)
+  # Stable
   def ready?: () -> bool
   def read_distance: () -> Integer
+
+  # Experimental
   def start_measurement: () -> bool
   def ready_to_get_distance?: () -> bool
   def get_distance: () -> Integer
-
-  # Async / sampler API
   def configure_sampling: (?interval_ms: Integer) -> void
   def tick: (?Integer? now_ms) -> bool
   def fresh?: () -> bool
