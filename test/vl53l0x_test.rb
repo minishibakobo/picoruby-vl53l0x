@@ -1,52 +1,10 @@
-# test/vl53l0x_test.rb
-$LOAD_PATH.unshift File.expand_path("../mrblib", __dir__)
+require "test_helper"
 
-# PicoRuby shim: sleep_ms is a Kernel-level method on-device.
-# Under CRuby it does not exist; stub it as a no-op for host tests.
 module Kernel
   def sleep_ms(_ms); end
 end
 
-# PicoRuby shim: Machine.uptime_us is the on-device monotonic microsecond
-# clock. _now_ms calls it directly. Stub it for host tests.
-unless defined?(Machine)
-  module Machine
-    def self.uptime_us
-      0
-    end
-  end
-end
-
-require "test/unit"
-
-class FakeI2C
-  attr_reader :writes, :reads
-
-  def initialize
-    @writes = []
-    @reads = []
-    @read_queue = []
-  end
-
-  # Queue a canned response (a String of bytes) for the next read call.
-  def queue_read(bytes)
-    @read_queue << bytes
-  end
-
-  def write(addr, *args, **opts)
-    @writes << { addr: addr, args: args, opts: opts }
-    args.size
-  end
-
-  def read(addr, length, reg = nil, **opts)
-    @reads << { addr: addr, length: length, reg: reg, opts: opts }
-    @read_queue.shift || ("\x00".b * length)
-  end
-end
-
-# --- harness sanity ---
-
-class HarnessTest < Test::Unit::TestCase
+class HarnessTest < Picotest::Test
   def test_fake_i2c_records_writes
     i2c = FakeI2C.new
     i2c.write(0x29, 0x00, 0x01)
@@ -63,8 +21,6 @@ class HarnessTest < Test::Unit::TestCase
   end
 end
 
-require "vl53l0x"
-
 # Helper: queue the canned bytes that VL53L0X#initialize consumes
 # (WHO_AM_I read at 0xC0 returning CHIP_ID, then stop_variable read at 0x91).
 module InitHelper
@@ -74,9 +30,7 @@ module InitHelper
   end
 end
 
-# --- initialize / ready? ---
-
-class VL53L0XInitTest < Test::Unit::TestCase
+class VL53L0XInitTest < Picotest::Test
   include InitHelper
 
   def setup
@@ -97,8 +51,7 @@ class VL53L0XInitTest < Test::Unit::TestCase
   end
 
   def test_stop_variable_read_at_register_0x91
-    assert(@i2c.reads.any? { |r| r[:reg] == 0x91 },
-      "init must read stop_variable at register 0x91")
+    assert(@i2c.reads.any? { |r| r[:reg] == 0x91 })
   end
 
   def test_latest_is_nil_after_init
@@ -122,7 +75,7 @@ class VL53L0XInitTest < Test::Unit::TestCase
   end
 end
 
-class VL53L0XInitFailureTest < Test::Unit::TestCase
+class VL53L0XInitFailureTest < Picotest::Test
   def test_ready_false_on_who_am_i_mismatch
     i2c = FakeI2C.new
     i2c.queue_read("\x00".b)  # wrong CHIP_ID
@@ -131,7 +84,7 @@ class VL53L0XInitFailureTest < Test::Unit::TestCase
   end
 end
 
-class VL53L0XCustomAddressTest < Test::Unit::TestCase
+class VL53L0XCustomAddressTest < Picotest::Test
   include InitHelper
 
   def test_init_uses_custom_address
@@ -144,9 +97,7 @@ class VL53L0XCustomAddressTest < Test::Unit::TestCase
   end
 end
 
-# --- blocking read_distance ---
-
-class VL53L0XReadDistanceTest < Test::Unit::TestCase
+class VL53L0XReadDistanceTest < Picotest::Test
   include InitHelper
 
   def setup
@@ -199,9 +150,7 @@ class VL53L0XReadDistanceTest < Test::Unit::TestCase
   end
 end
 
-# --- non-blocking primitives ---
-
-class VL53L0XStartMeasurementTest < Test::Unit::TestCase
+class VL53L0XStartMeasurementTest < Picotest::Test
   include InitHelper
 
   def setup
@@ -226,7 +175,7 @@ class VL53L0XStartMeasurementTest < Test::Unit::TestCase
   end
 end
 
-class VL53L0XReadyToGetDistanceTest < Test::Unit::TestCase
+class VL53L0XReadyToGetDistanceTest < Picotest::Test
   include InitHelper
 
   def setup
@@ -253,7 +202,7 @@ class VL53L0XReadyToGetDistanceTest < Test::Unit::TestCase
   end
 end
 
-class VL53L0XGetDistanceTest < Test::Unit::TestCase
+class VL53L0XGetDistanceTest < Picotest::Test
   include InitHelper
 
   def setup
@@ -284,9 +233,7 @@ class VL53L0XGetDistanceTest < Test::Unit::TestCase
   end
 end
 
-# --- tick (cooperative single-call sampler) ---
-
-class VL53L0XTickTest < Test::Unit::TestCase
+class VL53L0XTickTest < Picotest::Test
   include InitHelper
 
   def setup
@@ -309,7 +256,7 @@ class VL53L0XTickTest < Test::Unit::TestCase
     @i2c.queue_read("\x00\x64".b)
     @vl.tick(1000)
     @i2c.queue_read("\x00\xC8".b)
-    assert_equal false, @vl.tick(1010), "10ms < 33ms default"
+    assert_equal false, @vl.tick(1010)
     # No second measurement triggered
     triggers = @i2c.writes.count { |w| w[:args][0] == 0x00 && w[:args][1] == 0x01 }
     assert_equal 1, triggers
@@ -328,18 +275,16 @@ class VL53L0XTickTest < Test::Unit::TestCase
     @i2c.queue_read("\x00\x64".b)
     @vl.tick(1)
     @i2c.queue_read("\x00\xC8".b)
-    assert_equal false, @vl.tick(50),  "still within 100ms"
+    assert_equal false, @vl.tick(50)
     @i2c.queue_read("\x01\x2C".b)
-    assert_equal true,  @vl.tick(150), "now beyond 100ms"
+    assert_equal true,  @vl.tick(150)
   end
 
   def test_tick_skips_interval_check_when_now_ms_is_zero
-    # On femtoruby Machine.uptime_us == 0; the now_ms > 0 guard must skip
-    # interval gating so samples flow continuously.
     @i2c.queue_read("\x00\x64".b)
     @vl.tick(0)
     @i2c.queue_read("\x00\xC8".b)
-    assert_equal true, @vl.tick(0), "interval check must be skipped when now_ms == 0"
+    assert_equal true, @vl.tick(0)
     assert_equal 200, @vl.latest_distance
   end
 
@@ -349,5 +294,34 @@ class VL53L0XTickTest < Test::Unit::TestCase
     last = @i2c.writes.last
     assert_equal 0x0B, last[:args][0]
     assert_equal 0x01, last[:args][1]
+  end
+end
+
+class VL53L0XErrorTest < Picotest::Test
+  include InitHelper
+
+  def setup
+    @i2c = FakeI2C.new
+    queue_init_reads(@i2c)
+    @vl = VL53L0X.new(@i2c)
+  end
+
+  def test_an_empty_read_is_minus_1
+    2.times { @i2c.queue_read("") }
+    assert_equal(-1, @vl.read_distance)
+    assert_equal(-1, @vl.get_distance)
+  end
+
+  def test_a_failed_write_is_an_error_value
+    @i2c.define_singleton_method(:write) { |*_args, **_opts| 0 }
+    assert_equal(-1, @vl.read_distance)
+    assert_equal false, @vl.start_measurement
+    assert_equal false, @vl.tick(1000)
+  end
+
+  def test_ready_is_false_when_the_bus_raises_during_init
+    i2c = FakeI2C.new
+    i2c.queue_read("")
+    assert_equal false, VL53L0X.new(i2c).ready?
   end
 end

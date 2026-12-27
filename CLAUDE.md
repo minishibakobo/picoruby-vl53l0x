@@ -1,15 +1,12 @@
-# picoruby-vl53l0x — Repo-Local Rules for Claude Code
+# picoruby-vl53l0x
 
-This is a **PicoRuby Runtime Gem** following upstream `picoruby/picoruby`
-conventions. All logic is pure Ruby. There is no C extension and none should
-be added.
+A PicoRuby gem in pure Ruby. Do not add a C extension.
 
 ## Public API contract
 
-### Stable (frozen — DO NOT BREAK)
+### Stable
 
-The v0 release surface. Existing user code depends on these — never change
-the signatures or return-value contracts:
+Existing user code depends on these, so keep the signatures and return values:
 
 - `VL53L0X.new(i2c)`, `VL53L0X.new(i2c, address)`, `VL53L0X.new(i2c, address, read_wait_ms)`
 - `vl53l0x.ready?` → Boolean
@@ -35,34 +32,17 @@ v1.0.0; the stable surface above is not.
 
 ## PicoRuby compatibility
 
-Per `~/CLAUDE.md`, **avoid** these in `mrblib/*.rb`:
+- Keep these out of `mrblib/`, so that the code also runs on mruby/c: `defined?` (use
+  `Object.const_defined?(:Sym)`), `Hash#fetch`, `String#reverse`, `String#rjust`, inline `rescue`, `proc`,
+  `lambda`. The tests run on mruby only, so they do not catch these.
 
-- `defined?` (use `Object.const_defined?(:Sym)` instead)
-- `Hash#fetch`
-- `String#reverse`, `String#rjust`
-- inline `rescue`
-- `proc`, `lambda`
-
-`sleep_ms` is the cooperative-yield delay (`mrubyc/src/rrt0.c:1507`). Use it
+`sleep_ms` is the cooperative-yield delay (`mrubyc/src/rrt0.c`). Use it
 freely — it allows other Tasks to run during the wait.
 
-## Task-spawn pattern (dual-engine)
+## Task-spawn pattern
 
-For any async feature, use the same pattern as picoruby-mpu6886:
-
-```ruby
-if RUBY_ENGINE == "mruby/c"
-  $__vl53l0x_sampler_target = self
-  mrb = PicoRubyVM::InstructionSequence.compile(
-    '$__vl53l0x_sampler_target._run_sampler_loop'
-  ).to_binary
-  task = Task.create(mrb)
-  task&.run
-else
-  vl = self
-  task = Task.new { vl._run_sampler_loop }
-end
-```
+Start a Task as `start_sampling` does: `Task.create` with a compiled script on mruby/c, which does not pass a block
+to `Task.new`, and `Task.new { ... }` on mruby.
 
 ## Tick design — single-call cooperative cycle
 
@@ -73,22 +53,12 @@ end
 start_measurement → sleep_ms(TIMING_BUDGET_DEFAULT) → @latest = get_distance → return true
 ```
 
-**Do NOT split this across multiple method calls with a state machine.** A
-2-call `:idle` / `:measuring` design was tried and failed in main-Task context
-on mruby/c — instance-variable state did not survive the `sleep_ms` boundary
-when the method returned and was re-entered. The single-call form keeps the
-trigger → wait → read sequence in one contiguous execution, identical to the
-working `_run_sampler_loop`.
-
-**Do NOT use `ready_to_get_distance?` in `tick`.** Register 0x13
-(RESULT_INTERRUPT_STATUS_GPIO) requires `REG_SYSTEM_INTERRUPT_CONFIG_GPIO
-(0x0A) = 0x04` during init. This minimal driver omits that, so register 0x13
-never fires.
-
-**Do NOT use `Machine.uptime_us` for measurement timing in `tick`.**
-On femtoruby (mruby/c), `Machine.uptime_us` always returns 0. `sleep_ms` is
-the only reliable wait. The `now_ms > 0` guard in the interval check
-correctly skips time-based gating on femtoruby.
+- Keep it in one method call. A state machine over two calls (`:idle` / `:measuring`) fails in the main Task on
+  mruby/c: instance variables do not survive the `sleep_ms` between the calls.
+- Do not use `ready_to_get_distance?` in `tick`. Register 0x13 (RESULT_INTERRUPT_STATUS_GPIO) needs
+  `REG_SYSTEM_INTERRUPT_CONFIG_GPIO (0x0A) = 0x04` during init, which this driver leaves out, so it never fires.
+- Do not time the measurement with `Machine.uptime_us`. On femtoruby (mruby/c) it returned 0 on the device, and
+  `sleep_ms` is the wait that works. The `now_ms > 0` guard skips the interval check there.
 
 ## Sampler timing
 
@@ -103,27 +73,16 @@ is called. Do not reduce this below 33.
 context (inside `tick`). Calling `Machine.uptime_us` from within a background
 Task causes silent Task death on mruby/c. `_run_sampler_loop` must NOT call `_now_ms`.
 
-## Tests
+## Checks
 
-Host-side test suite using `test-unit` + a `FakeI2C` double:
+`picorake test` or `rake test` runs `test/` on the PicoRuby VM of `pico.lock`. Run it after a change to `mrblib/`
+or `test/`. `pico lock` writes `pico.lock`; do not edit it by hand.
 
-```sh
-bundle install
-bundle exec rake test
-```
-
-Covers initialize / ready? / read_distance / start_measurement /
-ready_to_get_distance? / get_distance / tick (interval, skip-when-now_ms-zero,
-configure_sampling). Background-Task sampler (`start_sampling` /
-`_run_sampler_loop`) is **not** unit-tested — `Task` does not exist under
-CRuby — and is verified on hardware instead.
-
-On-device smoke / benchmark scripts live in:
-`~/dev/src/github.com/bash0C7/picoruby-recipes/src_components/R2P2-ESP32/storage/home/`
-(`tof_async.rb`, `tof_tick.rb`, `tof_bench.rb`).
+The tests run on mruby with a fake I2C bus. The mruby/c branch of `start_sampling`, the mruby/c constraints above and
+a real sensor need a device: run the README examples (`read_distance`, `tick`, `start_sampling`) there.
 
 ## Git
 
 - Conventional Commits: `feat` / `fix` / `docs` / `test` / `refactor` / `chore`
 - Imperative mood, English only
-- Per `~/CLAUDE.md` TDD discipline, RED / GREEN / REFACTOR are independent commits
+- RED, GREEN and REFACTOR are independent commits
